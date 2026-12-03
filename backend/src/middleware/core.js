@@ -33,7 +33,7 @@ export function securityHeaders(config) {
 }
 
 export function cors(config) {
-  const allowed = new Set([config.appOrigin, ...config.corsOrigins]);
+  const allowed = new Set(config.allowedOrigins ?? [config.appOrigin, ...config.corsOrigins]);
   return (req, res, next) => {
     const origin = req.get("origin");
     if (origin && allowed.has(origin)) {
@@ -67,7 +67,7 @@ export function parseCookies(header = "") {
 export const cookies = (req, _res, next) => { req.cookies = parseCookies(req.headers.cookie); next(); };
 
 export function csrfProtection(config) {
-  const allowed = new Set([config.appOrigin, ...config.corsOrigins]);
+  const allowed = new Set(config.allowedOrigins ?? [config.appOrigin, ...config.corsOrigins]);
   return (req, _res, next) => {
     if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
     const origin = req.get("origin");

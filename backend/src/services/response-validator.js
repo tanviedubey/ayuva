@@ -64,3 +64,29 @@ export function validateModelOutput(raw, { allowedSourceIds }) {
   for (const [name, re] of UNSAFE) if (re.test(all)) throw new ModelOutputError("UNSAFE_CONTENT", `Unsafe content pattern: ${name}`);
   return { ...out, sources: [...cited] };
 }
+
+// Conversational replies: same unsafe-language rules, but the generic "you have ..." diagnosis rule is narrowed so that
+// harmless questions ("Do you have any other symptoms?") are not rejected. Named-illness diagnosis is still rejected.
+const CHAT_UNSAFE = UNSAFE.map(([name, re]) => name === "diagnosis"
+  ? [name, /\byou (probably |likely |definitely |clearly )(have|are suffering from)\b|\byou (are suffering|suffer) from\b|\byou have (a|an) (\w+ ){0,2}(infection|disease|disorder|syndrome|condition)\b/i]
+  : [name, re]);
+
+/** Validates free-text model output. Returns the cleaned text or throws ModelOutputError (callers then fall back). */
+export function validateChatReply(text) {
+  if (typeof text !== "string") throw new ModelOutputError("SCHEMA", "Model reply was not text.");
+  const out = text.replace(/\*\*/g, "").replace(/^#+\s*/gm, "").replace(/^\s*[-*•]\s+/gm, "").trim();
+  if (out.length < 2) throw new ModelOutputError("SCHEMA", "Model reply was empty.");
+  if (out.length > 2000) throw new ModelOutputError("SCHEMA", "Model reply was too long.");
+  for (const [name, re] of CHAT_UNSAFE) if (re.test(out)) throw new ModelOutputError("UNSAFE_CONTENT", `Unsafe content pattern: ${name}`);
+  return out;
+}
+
+/** Last resort after a rejected reply was retried: drop only the offending sentences and keep the model's real answer. */
+export function sanitizeChatReply(text) {
+  if (typeof text !== "string") throw new ModelOutputError("SCHEMA", "Model reply was not text.");
+  const norm = text.replace(/\*\*/g, "").replace(/^#+\s*/gm, "").replace(/^\s*[-*•]\s+/gm, "").trim();
+  let out = norm.split(/(?<=[.!?।])\s+|\n+/).filter((p) => p.trim() && !CHAT_UNSAFE.some(([, re]) => re.test(p))).join(" ").trim();
+  if (out.length > 2000) out = out.slice(0, 2000).replace(/\s+\S*$/, "");
+  if (out.length < 20) throw new ModelOutputError("UNSAFE_CONTENT", "Nothing safe left after removing unsafe sentences.");
+  return out;
+}

@@ -120,10 +120,10 @@ const API = {
     return data;
   },
 
-  chat: (state, message) =>
+  chat: (state, message, history = []) =>
     API.request("/chat", {
       method: "POST",
-      body: { state, message }
+      body: { state, message, history }
     }),
 
   knowledge: () =>
@@ -709,6 +709,7 @@ $("#remForm").addEventListener("submit", async event => {
 /* ---------- Symptom checker chat ---------- */
 
 let chatState = { topic: null };
+let chatHistory = []; // recent {role, content} turns, so the AI can hold a real conversation
 let busy = false;
 
 function bubble(message, isUser = false) {
@@ -752,12 +753,31 @@ async function send(message) {
   bubble(message, true);
   $("#formMsg").textContent = "";
 
+  if (/^(start over|check another concern)$/i.test(message.trim())) chatHistory = [];
+
   try {
-    const response = await API.chat(chatState, message);
+    const response = await API.chat(chatState, message, chatHistory.slice(-10));
 
     chatState = response.state || { topic: null };
 
     if (response.reply) bubble(response.reply);
+
+    // Remember the exchange for the next turn; an emergency ends the conversation thread.
+    if (response.emergency) {
+      chatHistory = [];
+    } else if (response.reply && !response.aiError) {
+      chatHistory.push({ role: "user", content: message.slice(0, 500) }, { role: "assistant", content: response.reply.slice(0, 1500) });
+      chatHistory = chatHistory.slice(-12);
+    }
+
+    if (response.mode === "ai" && response.sources?.length) {
+      const names = response.sources.map(s => s.organization || s.title).filter(Boolean);
+      if (names.length) bubble("Reference notes used: " + [...new Set(names)].join(", "));
+    }
+
+    if (response.fallbackReason && !response.plan) {
+      $("#formMsg").textContent = "The AI was unavailable (" + response.fallbackReason + "), so I'm using the guided questions instead.";
+    }
 
     if (response.emergency) {
       showRedFlag(response.reply);
@@ -770,9 +790,22 @@ async function send(message) {
         ? "border-gold"
         : "border-leaf";
 
-      const llmNotice = response.fallbackReason
+      const FALLBACK_TEXT = {
+        NO_APPROVED_ENTRY: "No reviewed knowledge entry exists for this topic yet, so there is nothing for the AI to summarise.",
+        LLM_AUTH: "The AI key was rejected. Check LLM_API_KEY on the server.",
+        LLM_UNSUPPORTED_MODEL: "The configured AI model was not found. Check LLM_MODEL on the server.",
+        LLM_RATE_LIMITED: "The AI service is rate limited right now. Try again in a minute.",
+        LLM_TIMEOUT: "The AI service took too long to answer.",
+        LLM_BAD_JSON: "The AI returned an unreadable answer.",
+        UNSAFE_CONTENT: "The AI wording was withheld by the safety check.",
+        UNKNOWN_SOURCE: "The AI answer was withheld because it cited an unknown source.",
+      };
+      const fbText = response.fallbackReason
+        ? (FALLBACK_TEXT[response.fallbackReason] || "The AI summary was unavailable (" + response.fallbackReason + ").")
+        : "";
+      const llmNotice = fbText
         ? `<div class="mb-4 rounded-xl border border-gold bg-bg p-3 text-sm">
-            AI enhancement is unavailable (${esc(response.fallbackReason)}). Showing the available curated information instead.
+            ${esc(fbText)} Showing the available curated information instead.
           </div>`
         : "";
 
@@ -807,7 +840,7 @@ async function send(message) {
     $("#formMsg").textContent = error.message;
 
     setOpts(
-      chatState.topic ? ["Start over"] : TOPIC_LABELS
+      chatState.topic ? ["Start over"] : (chatHistory.length ? [] : TOPIC_LABELS)
     );
   } finally {
     busy = false;

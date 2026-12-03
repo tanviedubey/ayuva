@@ -91,3 +91,19 @@ test("HTTP: symptom check is saved to history only when signed in (client report
   const h = await c.post("/history", { title: r.body.plan.title, urgency: r.body.urgency });
   assert.equal(h.status, 201); assert.equal((await c.get("/history")).body.history.length, 1);
 });
+
+test("HTTP: with an AI that supports chat, replies are free-form (history accepted) and emergencies still bypass it", async () => {
+  const calls = [];
+  const aiLlm = { enabled: true, async chat(a) { calls.push(a); return "That sounds tiring. How long has the cough lasted?"; }, async generateEducationalResponse() { throw new Error("unused"); } };
+  const ai = await startApp({ llm: aiLlm, seed: false });
+  try {
+    const c = ai.client();
+    const r = await c.post("/chat", { state: { topic: null }, message: "I have a cough", history: [{ role: "user", content: "hello" }, { role: "assistant", content: "Hi, what is troubling you?" }] });
+    assert.equal(r.status, 200); assert.equal(r.body.mode, "ai"); assert.match(r.body.reply, /How long has the cough/);
+    assert.equal(calls.length, 1); assert.equal(calls[0].messages.length, 3);
+    const bad = await c.post("/chat", { state: { topic: null }, message: "hi", history: [{ role: "system", content: "x" }] });
+    assert.equal(bad.status, 400);
+    const em = await c.post("/chat", { state: { topic: null }, message: "I can't breathe" });
+    assert.equal(em.body.emergency, true); assert.equal(calls.length, 1);
+  } finally { await ai.close(); }
+});

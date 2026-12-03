@@ -21,7 +21,7 @@ export function buildRouter({ config, pool, llm, logger }) {
   r.get("/health", asyncHandler(async (_req, res) => { await pool.query("SELECT 1"); res.json({ status: "ok" }); }));
 
   // Safe LLM diagnostics: never return the API key or other secrets.
-  r.get("/llm/status", (_req, res) => {
+  r.get("/llm/status", asyncHandler(async (_req, res) => {
     const provider = config.llm.provider;
     const model = config.llm.model;
     const hasKey = Boolean(config.llm.apiKey);
@@ -31,8 +31,13 @@ export function buildRouter({ config, pool, llm, logger }) {
       : !hasKey ? "LLM_API_KEY_MISSING"
       : !model ? "LLM_MODEL_MISSING"
       : "LLM_NOT_READY";
-    res.json({ enabled, provider, model: model || null, reason });
-  });
+    // The model is only consulted when an approved knowledge entry exists; report that so "AI never runs" is diagnosable.
+    let approvedEntries = null;
+    try { approvedEntries = Number((await pool.query("SELECT count(*) AS n FROM knowledge_entries WHERE review_status = 'approved'")).rows[0].n); } catch { /* db unavailable */ }
+    const chatMode = enabled && config.llm.chatMode !== "guided" ? "ai" : "guided";
+    const hint = enabled && approvedEntries === 0 ? "AI chat is on. No approved knowledge entries exist, so replies come from the model without reviewed reference notes (run `npm run seed:samples:approve` in dev to add them)." : null;
+    res.json({ enabled, provider, model: model || null, reason, chatMode, approvedEntries, hint });
+  }));
 
   // ---- CSRF + auth
   r.get("/auth/csrf", (req, res) => res.json({ csrfToken: issueCsrf(config, req, res) }));
@@ -61,7 +66,7 @@ export function buildRouter({ config, pool, llm, logger }) {
   // ---- Chat (public: guests allowed; nothing is persisted for guests)
   r.post("/chat", chatLimit, validate({ body: S.chatBody }), asyncHandler(async (req, res) => {
     const audit = (type, metadata) => writeAudit(pool, { userId: req.user?.id ?? null, type, requestId: req.id, metadata });
-    res.json(await chatStep(req.valid.body, { pool, llm, log: logger, audit }));
+    res.json(await chatStep(req.valid.body, { pool, llm, log: logger, audit, chatMode: config.llm.chatMode }));
   }));
 
   // ---- Knowledge (public, reviewed content only)
