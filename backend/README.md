@@ -19,9 +19,9 @@ psql -U postgres -c "CREATE DATABASE ayuva_test OWNER ayuva_app;"
 
 # 2. Install and configure
 npm install
-Copy-Item .env.example .env
-node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"   # paste into SESSION_SECRET in .env
-# edit .env: DATABASE_URL, TEST_DATABASE_URL (password you chose), SESSION_SECRET
+powershell -ExecutionPolicy Bypass -File .\\SETUP_WINDOWS.ps1
+# The script securely prompts for the PostgreSQL password, generates SESSION_SECRET,
+# URL-encodes the password, and optionally accepts a Gemini API key.
 
 # 3. Create the schema, then (optional) load SAMPLE knowledge
 npm run migrate
@@ -31,7 +31,9 @@ npm run seed:samples:approve      # DEV ONLY: marks samples approved without cli
 npm run dev                       # http://localhost:3001
 ```
 
-Generic Linux/macOS: same steps with `cp .env.example .env` and `createdb`/`psql` as your DB admin.
+Generic Linux/macOS: copy `.env.example` to `.env`, set both PostgreSQL URLs, generate a 48-byte
+session secret with `node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"`,
+and URL-encode reserved characters in the database password. Use `createdb`/`psql` as your DB admin.
 
 ### Scripts
 | Script | Purpose |
@@ -61,12 +63,19 @@ The runtime role needs no DDL, no superuser and no `CREATE EXTENSION`.
 See `.env.example`. Startup fails fast on a missing/short `SESSION_SECRET` (min 32 chars) or missing `DATABASE_URL`;
 in production `APP_ORIGIN` must be https. `.env` is git-ignored. Keys stay server-side.
 
+**AI chat (no predefined answers):** when `LLM_PROVIDER` + `LLM_API_KEY` are set (and `CHAT_MODE=auto`, the default), the chatbot is a
+real conversation: every message and the recent history go to the model, which answers in its own words. Safety stays deterministic and
+runs first: red-flag text (chest pain, breathing trouble, self-harm...) gets the fixed emergency reply and the model is never called; model
+output is machine-checked (no doses, diagnoses, cure claims) and discarded if it fails. If the AI is unreachable or its answer is withheld,
+the app falls back to the old guided questions and says why. Set `CHAT_MODE=guided` to force the scripted flow.
+
 **LLM:** To enable Gemini, set `LLM_PROVIDER=gemini`, `LLM_API_KEY` to your own Gemini API key, and
-`LLM_MODEL=gemini-3.8-flash` (or another model your key can access). The key must stay in the backend `.env`,
+`LLM_MODEL=gemini-flash-latest` (or another model your key can access; blank uses this default). The key must stay in the backend `.env`,
 never in frontend code. Check configuration at `GET http://localhost:3001/api/v1/llm/status`; this endpoint never
-returns the key. If generation fails, the app uses available curated information and displays a fallback notice.
-The LLM is never consulted for emergencies. A model is only called when an approved knowledge entry with approved
-sources exists for the selected topic.
+returns the key. If generation fails, the app falls back to the guided questions and displays a notice.
+The LLM is never consulted for emergencies. In AI chat mode, approved knowledge entries (if any) are passed to the model as reference notes
+and shown as sources; without them the model answers from its own knowledge under the safety rules. The guided flow's structured
+summary (`CHAT_MODE=guided`) still only calls the model when an approved entry with approved sources exists.
 
 ## Content review (important)
 Only entries with `review_status='approved'` (and approved sources) are served or sent to a model. Approval requires
@@ -88,6 +97,7 @@ check-ins, reminders, history; audit rows are detached (`user_id` NULL, no PII).
 | Symptom | Fix |
 |---|---|
 | `Invalid environment: SESSION_SECRET…` | Generate a 32+ char secret (command above) |
+| `Invalid URL` during migration | Check `DATABASE_URL` has `@` between password and host: `postgresql://user:password@localhost:5432/db`; URL-encode reserved password characters or rerun `SETUP_WINDOWS.ps1` |
 | `Cannot reach PostgreSQL` | Service running? Check host/port/password in `DATABASE_URL` |
 | `Database has no schema` | `npm run migrate` |
 | `password authentication failed` | Recreate role password; URL-encode special characters in `DATABASE_URL` |
@@ -98,3 +108,23 @@ check-ins, reminders, history; audit rows are detached (`user_id` NULL, no PII).
 | Front-end on another origin | Prefer same origin. Otherwise set `CORS_ORIGINS` and note `SameSite=Lax` cookies are not sent on cross-site fetches |
 
 More: `docs/API_AND_SCHEMA.md` (routes, schema), `docs/SAFETY_AND_EVIDENCE.md` (binding safety rules + limitations).
+
+
+## Deploy on Streamlit (Python edition)
+Streamlit only runs Python, so it cannot host the Node/Express + PostgreSQL server above. The repo therefore includes a Python edition of the
+chatbot (`streamlit_app.py` + `ayuva_py/`): same deterministic red-flag screen (ported from the JS rules and parity-tested against them),
+same output safety check, same AI conversation. It has no accounts or database (guest chat only).
+
+1. Push this folder to a GitHub repo.
+2. https://share.streamlit.io -> **Create app** -> pick the repo, branch, main file `streamlit_app.py`.
+3. **Advanced settings -> Secrets**, paste (see `.streamlit/secrets.toml.example`):
+   ```toml
+   LLM_PROVIDER = "gemini"
+   LLM_API_KEY = "your key"
+   LLM_MODEL = "gemini-flash-latest"
+   ```
+4. Deploy. The sidebar shows "AI connected" when the key works. The key stays on the server.
+
+Run locally: `pip install -r requirements.txt && streamlit run streamlit_app.py` (put the secrets in `.streamlit/secrets.toml` or environment variables).
+Python tests: `pip install -r requirements-dev.txt && python -m pytest tests_py`.
+Public apps can burn your API quota; `MAX_MESSAGES_PER_SESSION` caps each session, and you can restrict viewers in the app's sharing settings.

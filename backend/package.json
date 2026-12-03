@@ -14,6 +14,7 @@
     "seed:samples": "node src/db/seed.js",
     "seed:samples:approve": "node src/db/seed.js --approve-samples",
     "check": "node scripts/check.mjs",
+    "simulate": "node scripts/simulate.mjs",
     "lint": "node scripts/check.mjs",
     "test:unit": "node scripts/test.mjs unit",
     "test:integration": "node scripts/test.mjs integration",

@@ -15,26 +15,52 @@ export const QUESTIONS = {
   skind: { t: "What is weighing on you most?", o: [["Racing thoughts", 0], ["Poor sleep", 0], ["Constant tiredness", 0], ["Feeling hopeless", 1]] },
 };
 
+// Keys match at the START of a word ("bloat" matches "bloating" but "head$" never matches "ahead" or "heading").
+// A trailing "$" means whole word only. Includes common Hinglish and Hindi terms (SAMPLE set; needs linguistic review).
 export const TOPICS = {
-  fever: { label: "Fever", keys: ["fever", "temperature", "dolo", "chills"], flow: ["dur", "temp", "meds", "assoc", "fluids"] },
-  cough: { label: "Cough or cold", keys: ["cough", "cold", "throat", "phlegm"], flow: ["dur", "cough", "wheeze"] },
-  headache: { label: "Headache", keys: ["headache", "head", "migraine"], flow: ["dur", "hkind", "hassoc"] },
-  digestion: { label: "Bloating or gas", keys: ["bloat", "gas", "indigest", "acid", "digest", "constipat", "stomach"], flow: ["dur", "bkind", "bred"] },
-  stress: { label: "Stress or poor sleep", keys: ["stress", "anxi", "worry", "tense", "overwhelm", "sleep", "insomnia", "restless"], flow: ["dur", "skind"] },
+  fever: { label: "Fever", keys: ["fever", "temperature", "dolo", "chills", "bukhar", "bukhaar", "tapman", "बुखार"], flow: ["dur", "temp", "meds", "assoc", "fluids"] },
+  cough: { label: "Cough or cold", keys: ["cough", "cold$", "throat", "phlegm", "sneez", "runny nose", "blocked nose", "khansi", "khaansi", "zukam", "zukaam", "sardi", "gala kharab", "खांसी", "खाँसी", "जुकाम", "सर्दी"], flow: ["dur", "cough", "wheeze"] },
+  headache: { label: "Headache", keys: ["headache", "head$", "head ache", "migraine", "sar dard", "sir dard", "sardard", "sirdard", "सिर दर्द", "सिरदर्द"], flow: ["dur", "hkind", "hassoc"] },
+  digestion: { label: "Bloating or gas", keys: ["bloat", "gas$", "gassy", "gastric", "indigest", "acid", "digest", "constipat", "stomach", "tummy", "belly", "pet dard", "pet me", "pet mein", "kabz", "apach", "पेट", "कब्ज", "गैस", "अपच"], flow: ["dur", "bkind", "bred"] },
+  stress: { label: "Stress or poor sleep", keys: ["stress", "anxi", "worry", "worried", "tense", "overwhelm", "sleep", "insomnia", "restless", "neend", "tanav", "tension", "घबराहट", "तनाव", "नींद"], flow: ["dur", "skind"] },
 };
 export const TOPIC_IDS = Object.keys(TOPICS);
 export const QUESTION_IDS = Object.keys(QUESTIONS);
 export const TOPIC_LABELS = TOPIC_IDS.map((k) => TOPICS[k].label);
 
+// Phrases that contain a topic word but are not about symptoms ("cold hands", "gas stove").
+const NOT_SYMPTOM = /\b(cold (hands?|feet|water|weather|drinks?|shower|sweat|storage|call)|gas (for my stove|for the stove|stove|cylinder|station|bill|pipeline|connection|leak)|head (office|of|start|count))\b/g;
+const escapeRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const keyRe = (k) => (k.endsWith("$") ? new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(k.slice(0, -1))}($|[^\\p{L}\\p{N}])`, "u") : new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(k)}`, "u"));
+const TOPIC_RES = Object.fromEntries(TOPIC_IDS.map((id) => [id, TOPICS[id].keys.map(keyRe)]));
+
 export function detectTopic(message) {
-  const s = String(message).toLowerCase();
-  return TOPIC_IDS.find((id) => TOPICS[id].keys.some((k) => s.includes(k))) ?? null;
+  const s = String(message).toLowerCase().replace(NOT_SYMPTOM, " ");
+  // Pick the topic whose key appears EARLIEST in the message so "cough and fever" follows what the person said first.
+  let best = null, bestPos = Infinity;
+  for (const id of TOPIC_IDS) {
+    for (const re of TOPIC_RES[id]) {
+      const m = re.exec(s);
+      if (m && m.index < bestPos) { best = id; bestPos = m.index; }
+    }
+  }
+  return best;
 }
 
+/** Accepts the exact label (any case), its number ("1", "option 2"), or an unambiguous partial label ("small sips"). */
 export function matchOption(qid, label) {
   const q = QUESTIONS[qid];
-  const s = String(label).trim().toLowerCase();
-  return q?.o.find((o) => o[0].toLowerCase() === s) ?? null;
+  if (!q) return null;
+  const s = String(label).trim().toLowerCase().replace(/[.!]+$/, "");
+  const exact = q.o.find((o) => o[0].toLowerCase() === s);
+  if (exact) return exact;
+  const num = /^(?:option\s*|number\s*|no\.?\s*)?(\d)$/.exec(s);
+  if (num && q.o[Number(num[1]) - 1]) return q.o[Number(num[1]) - 1];
+  if (s.length >= 3) {
+    const hits = q.o.filter((o) => o[0].toLowerCase().includes(s));
+    if (hits.length === 1) return hits[0];
+  }
+  return null;
 }
 
 /** Highest severity across recorded option answers. Unknown labels count as 0 (their text is still screened). */

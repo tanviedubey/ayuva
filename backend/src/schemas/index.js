@@ -22,6 +22,8 @@ export const chatBody = z.object({
     current: z.string().max(20).nullable().optional(),
   }).optional(),
   message: z.string().trim().min(1, "Type a few words about how you feel.").max(500),
+  // Recent turns (oldest first) so the AI can hold a real conversation. The server re-screens every user turn.
+  history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().max(2000) })).max(12).optional(),
   locale: z.string().max(10).optional(),
 });
 

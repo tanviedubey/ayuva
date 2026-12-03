@@ -55,9 +55,29 @@ export async function runMigrations(pool, { dir = DEFAULT_DIR, log = () => {} } 
 // CLI: node src/db/migrate.js
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try { process.loadEnvFile(); } catch { /* no .env file; rely on the real environment */ }
+  const url = process.env.DATABASE_URL?.trim();
+  if (!url) {
+    console.error("DATABASE_URL is not set. Create .env from .env.example or run .\\\\SETUP_WINDOWS.ps1.");
+    process.exit(1);
+  }
+
+  // Validate before handing the value to node-postgres so malformed connection strings
+  // produce an actionable message instead of the opaque "Invalid URL" error.
+  try {
+    const parsed = new URL(url);
+    if (!["postgres:", "postgresql:"].includes(parsed.protocol) || !parsed.hostname || !parsed.pathname || parsed.pathname === "/") {
+      throw new Error("Expected a PostgreSQL URL with a host and database name.");
+    }
+  } catch (e) {
+    console.error(
+      "DATABASE_URL is invalid. Expected: postgresql://USERNAME:PASSWORD@localhost:5432/DATABASE. " +
+      "Make sure there is an @ before localhost and URL-encode special characters in the password. " +
+      `Details: ${e.message}`
+    );
+    process.exit(1);
+  }
+
   const { createPool } = await import("./pool.js");
-  const url = process.env.DATABASE_URL;
-  if (!url) { console.error("DATABASE_URL is not set"); process.exit(1); }
   const pool = createPool(url);
   try {
     const r = await runMigrations(pool, { log: (m) => console.log(m) });
